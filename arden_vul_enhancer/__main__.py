@@ -11,6 +11,7 @@ def self_check() -> int:
 
     from . import __version__
     from .engine import EnhancementError, load_patch
+    from .maps import _read_placements
 
     try:
         import tkinter
@@ -29,9 +30,13 @@ def self_check() -> int:
         by_color = collections.Counter(item["category"] for items in patch["highlights"]["pages"].values() for item in items)
         if dict(by_color) != patch["counts"]["highlights_by_color"] or set(by_color) != {"red", "blue", "yellow", "green"}:
             raise ValueError("Highlight color counts are inconsistent.")
+        map_boxes = _read_placements()
+        map_count = sum(len(v) for v in map_boxes.values())
+        if len(map_boxes) != 32 or map_count != 2897:
+            raise ValueError("Bundled map-link data is missing or inconsistent.")
         print(json.dumps({"status": "ok", "version": __version__, "patch_version": patch.get("patch_version"),
                           "data_available": True, "tcl_version": tcl_version, "expected_source_pages": patch["source"]["page_count"],
-                          "counts": counts, "highlights_by_color": dict(by_color)}, indent=2))
+                          "counts": counts, "map_pages_with_placements": len(map_boxes), "map_rectangles_reviewed": map_count, "highlights_by_color": dict(by_color)}, indent=2))
         return 0
     except (EnhancementError, KeyError, TypeError, ValueError, ImportError, RuntimeError) as error:
         print(json.dumps({"status": "error", "data_available": False, "message": str(error)}), file=sys.stderr)

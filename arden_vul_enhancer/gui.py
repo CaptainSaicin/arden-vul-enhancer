@@ -13,12 +13,14 @@ from tkinter import filedialog, font, messagebox, ttk
 from .engine import CancelledError, EnhancementError, EnhancementOptions, enhance_pdf
 
 
-def suggested_output(source: str, navigation: bool, highlights: bool) -> str:
+def suggested_output(source: str, navigation: bool, highlights: bool, maps: bool = False) -> str:
     """Suggest an unused filename without touching the input or filesystem."""
     if not source.strip():
         return ""
     source_path = Path(source).expanduser()
-    suffix = "enhanced" if navigation and highlights else "navigation" if navigation else "highlighted"
+    suffix = "enhanced" if navigation and highlights else "navigation" if navigation else "highlighted" if highlights else "maps"
+    if maps and suffix != "maps":
+        suffix += "_maps"
     base = source_path.with_name(f"{source_path.stem}_{suffix}.pdf")
     candidate = base
     number = 2
@@ -40,6 +42,9 @@ def format_report(report: dict) -> str:
         lines.append(f"{int(report.get('highlights_added', 0)):,} color highlights added, with no comments")
     if report.get("color_key_page"):
         lines.append(f"Color key included on PDF page {int(report['color_key_page']):,}")
+    if report.get("maps_pages"):
+        lines.append(f"{int(report['maps_pages']):,} map pages appended  |  "
+                     f"{int(report.get('map_links_added', 0)):,} clickable map rectangles")
     if report.get("original_preserved"):
         lines.append("Your original PDF is unchanged.")
     warnings = report.get("warnings") or []
@@ -54,8 +59,8 @@ class EnhancerApp:
     def __init__(self, root: tk.Tk) -> None:
         self.root = root
         self.root.title("Arden Vul Enhancer")
-        self.root.geometry("900x780")
-        self.root.minsize(860, 680)
+        self.root.geometry("900x830")
+        self.root.minsize(860, 700)
         self.root.configure(background="#f4f6f8")
         self.root.protocol("WM_DELETE_WINDOW", self._close)
         self.events: queue.Queue = queue.Queue()
@@ -65,6 +70,7 @@ class EnhancerApp:
         self.output_custom = False
         self.last_output: Path | None = None
         self.source_var = tk.StringVar()
+        self.maps_var = tk.StringVar()
         self.output_var = tk.StringVar()
         self.navigation_var = tk.BooleanVar(value=True)
         self.highlights_var = tk.BooleanVar(value=True)
@@ -74,6 +80,7 @@ class EnhancerApp:
         self._configure_styles()
         self._build_window()
         self.source_var.trace_add("write", self._source_changed)
+        self.maps_var.trace_add("write", self._maps_changed)
         self._refresh_options()
         self.root.after(100, self._drain_events)
 
@@ -142,12 +149,19 @@ class EnhancerApp:
         self.source_browse.grid(row=1, column=1, sticky="e")
         ttk.Label(files, text="Use the original 1,122-page Complete PDF. The app checks compatibility before editing.",
                   style="Muted.TLabel", wraplength=800).grid(row=2, column=0, columnspan=2, sticky="w", pady=(5, 14))
-        ttk.Label(files, text="Save the new copy as", style="Section.TLabel").grid(row=3, column=0, sticky="w", pady=(0, 7))
+        ttk.Label(files, text="Optional maps PDF", style="Section.TLabel").grid(row=3, column=0, sticky="w", pady=(0, 7))
+        self.maps_entry = ttk.Entry(files, textvariable=self.maps_var)
+        self.maps_entry.grid(row=4, column=0, sticky="ew", padx=(0, 10))
+        self.maps_browse = ttk.Button(files, text="Choose maps...", command=self._choose_maps)
+        self.maps_browse.grid(row=4, column=1, sticky="e")
+        ttk.Label(files, text="Blue or black maps PDF. Leave this empty to create a book without maps. All map pages keep their proportions.",
+                  style="Muted.TLabel", wraplength=800).grid(row=5, column=0, columnspan=2, sticky="w", pady=(5, 14))
+        ttk.Label(files, text="Save the new copy as", style="Section.TLabel").grid(row=6, column=0, sticky="w", pady=(0, 7))
         self.output_entry = ttk.Entry(files, textvariable=self.output_var)
-        self.output_entry.grid(row=4, column=0, sticky="ew", padx=(0, 10))
+        self.output_entry.grid(row=7, column=0, sticky="ew", padx=(0, 10))
         self.output_entry.bind("<KeyRelease>", self._output_edited)
         self.output_browse = ttk.Button(files, text="Save as...", command=self._choose_output)
-        self.output_browse.grid(row=4, column=1, sticky="e")
+        self.output_browse.grid(row=7, column=1, sticky="e")
 
         ttk.Separator(outer).grid(row=3, column=0, sticky="ew", pady=(18, 16))
         choices = ttk.Frame(outer)
@@ -213,9 +227,14 @@ class EnhancerApp:
                                 else "Choose your original complete-volume PDF to begin.")
         self._refresh_buttons()
 
+    def _maps_changed(self, *_args) -> None:
+        if not self.busy and not self.output_custom:
+            self._suggest_output()
+        self._refresh_buttons()
+
     def _suggest_output(self) -> None:
         try:
-            path = suggested_output(self.source_var.get(), self.navigation_var.get(), self.highlights_var.get())
+            path = suggested_output(self.source_var.get(), self.navigation_var.get(), self.highlights_var.get(), bool(self.maps_var.get().strip()))
         except (OSError, ValueError):
             path = ""
         self.output_var.set(path)
@@ -230,7 +249,7 @@ class EnhancerApp:
         self._refresh_buttons()
 
     def _refresh_buttons(self) -> None:
-        available = bool(self.source_var.get().strip()) and (self.navigation_var.get() or self.highlights_var.get()) and not self.busy
+        available = bool(self.source_var.get().strip()) and (self.navigation_var.get() or self.highlights_var.get() or self.maps_var.get().strip()) and not self.busy
         self.create_button.configure(state="normal" if available else "disabled")
 
     def _choose_source(self) -> None:
@@ -240,6 +259,12 @@ class EnhancerApp:
             self.output_custom = False
             self.source_var.set(filename)
             self.status_var.set("Ready. Choose navigation, highlights, or both, then create your new copy.")
+
+    def _choose_maps(self) -> None:
+        filename = filedialog.askopenfilename(parent=self.root, title="Optional blue or black Arden Vul maps PDF",
+                                              filetypes=[("PDF documents", ("*.pdf", "*.PDF")), ("All files", "*")])
+        if filename:
+            self.maps_var.set(filename)
 
     def _choose_output(self) -> None:
         current = Path(self.output_var.get()).expanduser() if self.output_var.get().strip() else None
@@ -253,7 +278,7 @@ class EnhancerApp:
 
     def _set_busy(self, busy: bool) -> None:
         self.busy = busy
-        for widget in (self.source_entry, self.output_entry, self.source_browse, self.output_browse,
+        for widget in (self.source_entry, self.maps_entry, self.output_entry, self.source_browse, self.maps_browse, self.output_browse,
                        self.navigation_check, self.highlights_check):
             widget.configure(state="disabled" if busy else "normal")
         self.cancel_button.configure(state="normal" if busy else "disabled")
@@ -286,10 +311,18 @@ class EnhancerApp:
                 raise ValueError("That output file already exists. Choose a new filename with Save as.")
             if not target.parent.is_dir():
                 raise ValueError("The output folder does not exist. Choose an existing folder with Save as.")
-            if not (self.navigation_var.get() or self.highlights_var.get()):
-                raise ValueError("Select bookmarks & hyperlinks, color highlights, or both.")
+            maps_input = self.maps_var.get().strip()
+            if maps_input:
+                maps = Path(maps_input).expanduser().resolve()
+                if not maps.is_file() or maps.suffix.lower() != ".pdf":
+                    raise ValueError("Choose an existing PDF for the optional maps.")
+                if maps in (source, target):
+                    raise ValueError("The main PDF, optional maps PDF, and output must be different files.")
+            if not (self.navigation_var.get() or self.highlights_var.get() or maps_input):
+                raise ValueError("Select bookmarks, highlights, or a maps PDF.")
             options = EnhancementOptions(navigation=self.navigation_var.get(), highlights=self.highlights_var.get(),
-                                         add_color_key=self.highlights_var.get() and self.key_var.get())
+                                         add_color_key=self.highlights_var.get() and self.key_var.get(),
+                                         maps_pdf=maps_input or None)
         except (OSError, ValueError) as error:
             messagebox.showerror("Check your files", str(error), parent=self.root)
             return

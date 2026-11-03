@@ -36,3 +36,9 @@ Packaged desktop downloads include a Python interpreter and the libraries requir
 - [Tcl/Tk license](https://www.tcl-lang.org/software/tcltk/license.html)
 
 Do not remove dependency notices when redistributing the desktop packages. For modified releases, provide the corresponding source and license information required by the applicable licenses.
+
+## avlink map placement data (MIT)
+
+This project bundles a map-area rectangle table adapted from `avlink` by Owen Rodley, copyright (c) 2025 Owen Rodley, distributed under the MIT license. The table is loaded from `arden_vul_enhancer/data/map_links.txt` and is not the book artwork or an included maps PDF.
+
+The full MIT license and permission notice supplied with avlink are reproduced in `docs/AVLINK_LICENSE.txt`. The avlink project and the Arden Vul Enhancer project are independent; no endorsement is implied.

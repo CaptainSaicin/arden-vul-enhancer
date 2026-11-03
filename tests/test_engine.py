@@ -183,6 +183,41 @@ class EngineTests(unittest.TestCase):
             engine._publish_new(temp, dest)
         self.assertEqual(dest.read_bytes(), b"existing")
 
+    def test_navigation_highlights_and_maps_work_together(self):
+        from arden_vul_enhancer import maps
+        maps_file = self.root / "synthetic-maps.pdf"
+        with fitz.open() as booklet:
+            for _ in range(48):
+                page = booklet.new_page(width=1200, height=900)
+                page.draw_rect(fitz.Rect(10, 10, 1190, 890), color=(.2, .3, .5))
+            booklet.set_toc([[1, "Synthetic map", 4]])
+            booklet.save(maps_file)
+        # Only the reviewed navigation title changes in this synthetic test.
+        # The user's source PDF and its original bookmarks are unchanged.
+        self.patch["navigation"]["bookmarks"][0]["title"] = {"parts": ["AV-1: First chamber"]}
+        placement = {3: [("AV", "1", fitz.Rect(1000, 1000, 1500, 1200))]}
+        image = lambda page: {"width": 6000, "height": 4500, "bbox": tuple(page.rect)}
+        output = self.root / "all-plus-maps.pdf"
+        with mock_patch.object(maps, "_read_placements", return_value=placement), \
+             mock_patch.object(maps, "_check_maps", return_value=1.), \
+             mock_patch.object(maps, "_largest_image", side_effect=image):
+            report = engine.enhance_pdf(self.source, output,
+                engine.EnhancementOptions(True, True, True, str(maps_file)))
+        self.assertEqual(hashlib.sha256(self.source.read_bytes()).hexdigest(), self.original_hash)
+        self.assertEqual(report["pages"], 51)
+        self.assertEqual(report["links_added"], 2)
+        self.assertEqual(report["highlights_added"], 2)
+        self.assertEqual(report["color_key_page"], 3)
+        self.assertEqual(report["maps_pages"], 48)
+        self.assertEqual(report["maps_first_page"], 4)
+        self.assertEqual(report["map_links_added"], 1)
+        with fitz.open(output) as finished:
+            self.assertEqual(len(finished[6].get_links()), 1)
+            self.assertIn([1, "Maps", 4], finished.get_toc())
+            self.assertIn([2, "Synthetic map", 7], finished.get_toc())
+            self.assertIn([1, "GM color key", 3], finished.get_toc())
+            self.assertAlmostEqual(finished[6].rect.width, 612)
+
     def test_original_fit_page_bookmarks_survive_highlights_and_key(self):
         original = self.root / "fit-page-bookmarks.pdf"
         with fitz.open(self.source) as doc:
@@ -206,6 +241,68 @@ class EngineTests(unittest.TestCase):
         with mock_patch.object(engine.os, "link", side_effect=OSError(errno.EPERM, "not supported")):
             engine._publish_new(temp, dest)
         self.assertEqual(dest.read_bytes(), b"complete content")
+
+
+    def test_nonexact_pdf_uses_the_same_extraction_for_check_and_bookmarks(self):
+        from arden_vul_enhancer import compatibility
+        changed = self.root / "rescanned-metadata.pdf"
+        with fitz.open(self.source) as doc:
+            doc.set_metadata({"title": "Alternative distribution metadata"})
+            doc.save(changed)
+        self.assertNotEqual(hashlib.sha256(changed.read_bytes()).hexdigest(), self.original_hash)
+
+        actual_lines = compatibility._lines
+        visits = {}
+
+        def sometimes_unstable_extractor(page):
+            visits[page.number] = visits.get(page.number, 0) + 1
+            if visits[page.number] != 1:
+                raise ValueError("A repeated extraction can differ on an optimized PDF")
+            return actual_lines(page)
+
+        output = self.root / "stable-bookmarks.pdf"
+        with mock_patch.object(compatibility, "_lines", side_effect=sometimes_unstable_extractor):
+            result = engine.enhance_pdf(changed, output,
+                                        engine.EnhancementOptions(True, False, False))
+        self.assertFalse(result["exact_source_match"])
+        self.assertEqual(visits, {0: 1, 1: 1})
+        with fitz.open(output) as doc:
+            self.assertIn([1, "Jump to second chamber", 2], doc.get_toc())
+
+    def test_exact_pdf_does_not_reextract_bookmark_text(self):
+        from arden_vul_enhancer import compatibility
+        original_lines = compatibility._lines
+        visits = {}
+
+        def count_extraction(page):
+            visits[page.number] = visits.get(page.number, 0) + 1
+            if visits[page.number] > 1:
+                raise ValueError("Repeat extraction unexpectedly occurred")
+            return original_lines(page)
+
+        with mock_patch.object(compatibility, "_lines", side_effect=count_extraction):
+            result = engine.enhance_pdf(self.source, self.root / "exact-stable.pdf",
+                                        engine.EnhancementOptions(True, False, False))
+        self.assertTrue(result["exact_source_match"])
+        self.assertEqual(visits, {1: 1})
+
+    def test_check_preflights_bookmark_title_pages(self):
+        # --check should not claim full compatibility without validating the
+        # source text that generated bookmarks will actually depend upon.
+        different = self.root / "different-raw-pdf.pdf"
+        with fitz.open(self.source) as doc:
+            doc.set_metadata({"title": "Repacked owner copy"})
+            doc.save(different)
+        with mock_patch.object(engine, "_bookmark_title_pages", return_value={1}) as pages:
+            status = engine.inspect_pdf(different)
+        pages.assert_called_once()
+        self.assertTrue(status["compatible"])
+        self.assertFalse(status["exact_source_match"])
+
+    def test_bookmark_source_text_missing_line_is_rejected(self):
+        from arden_vul_enhancer.compatibility import source_text_from_lines
+        with self.assertRaisesRegex(ValueError, "original text line is missing"):
+            source_text_from_lines([("known digest", "First")], ["missing digest"])
 
 
 if __name__ == "__main__":

@@ -52,8 +52,7 @@ def _geometry(page):
     }
 
 
-def page_fingerprint(page) -> dict:
-    lines = list(_lines(page))
+def _fingerprint_from_lines(page, lines) -> dict:
     hashes = [item[0] for item in lines]
     text = "".join(item[1] + "\n" for item in lines)
     return {
@@ -64,8 +63,21 @@ def page_fingerprint(page) -> dict:
     }
 
 
-def source_text(page, expected_line_hashes=None) -> str:
+def page_fingerprint(page) -> dict:
+    return _fingerprint_from_lines(page, list(_lines(page)))
+
+
+def page_fingerprint_with_lines(page):
+    """Capture the fingerprint and source lines in *one* text extraction.
+
+    In particular, this keeps verified bookmark text from being re-extracted
+    after a separate, byte-different (e.g. re-saved) PDF was validated.
+    """
     lines = list(_lines(page))
+    return _fingerprint_from_lines(page, lines), lines
+
+
+def source_text_from_lines(lines, expected_line_hashes=None) -> str:
     if expected_line_hashes is None:
         return "".join(text + "\n" for _, text in lines)
     available = defaultdict(deque)
@@ -77,6 +89,10 @@ def source_text(page, expected_line_hashes=None) -> str:
             raise ValueError("An original text line is missing, changed, or moved.")
         result.append(available[digest].popleft() + "\n")
     return "".join(result)
+
+
+def source_text(page, expected_line_hashes=None) -> str:
+    return source_text_from_lines(list(_lines(page)), expected_line_hashes)
 
 
 def match_page(page, expected: dict) -> str:

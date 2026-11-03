@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "arden-vul-enhancer"
-version = "1.0.0"
+version = "1.1.1"
 description = "Apply reviewed navigation and color highlights to an owner's Arden Vul PDF locally."
 readme = "README.md"
 requires-python = ">=3.10"
@@ -32,4 +32,4 @@ where = ["."]
 include = ["arden_vul_enhancer*"]
 
 [tool.setuptools.package-data]
-arden_vul_enhancer = ["data/*.gz"]
+arden_vul_enhancer = ["data/*.gz", "data/*.txt"]

@@ -11,7 +11,8 @@ def main(argv=None):
     parser.add_argument("--version", action="version", version=__version__)
     parser.add_argument("input", help="Original 1,122-page Complete PDF")
     parser.add_argument("output", nargs="?", help="New output PDF (must not already exist)")
-    parser.add_argument("--mode", choices=("navigation", "highlights", "both"), default="both")
+    parser.add_argument("--mode", choices=("navigation", "highlights", "both", "maps-only"), default="both")
+    parser.add_argument("--maps", metavar="MAPS_PDF", help="Optional blue or black 48-page maps PDF; append and link maps")
     parser.add_argument("--no-color-key", action="store_true", help="Do not append the color-key page")
     parser.add_argument("--check", action="store_true", help="Check compatibility without creating an output")
     parser.add_argument("--quiet", action="store_true", help="Print only the final JSON report")
@@ -28,7 +29,9 @@ def main(argv=None):
         if args.check:
             result = inspect_pdf(args.input, progress=progress)
         else:
-            options = EnhancementOptions(args.mode in ("navigation", "both"), args.mode in ("highlights", "both"), not args.no_color_key)
+            if args.mode == "maps-only" and not args.maps:
+                parser.error("--maps is required with --mode maps-only")
+            options = EnhancementOptions(args.mode in ("navigation", "both"), args.mode in ("highlights", "both"), not args.no_color_key, args.maps)
             result = enhance_pdf(args.input, args.output, options, progress=progress)
         print(json.dumps(result, indent=2))
         return 0

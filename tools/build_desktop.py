@@ -101,7 +101,8 @@ def build(platform_label=None):
     if not re.fullmatch(r"[A-Za-z0-9_-]+", platform_label):
         raise SystemExit("The platform label may contain only letters, numbers, dashes, and underscores.")
     patch = ROOT / "arden_vul_enhancer" / "data" / "patch.json.gz"
-    if not patch.is_file():
+    map_links = ROOT / "arden_vul_enhancer" / "data" / "map_links.txt"
+    if not patch.is_file() or not map_links.is_file():
         raise SystemExit("Missing patch.json.gz. Use the complete source download, including its data folder.")
 
     build_dir = ROOT / "build" / "desktop"
@@ -118,6 +119,7 @@ def build(platform_label=None):
         "--specpath", str(build_dir), "--paths", str(ROOT),
         "--collect-all", "pymupdf", "--copy-metadata", "PyMuPDF",
         "--add-data", str(patch) + os.pathsep + "arden_vul_enhancer/data",
+        "--add-data", str(map_links) + os.pathsep + "arden_vul_enhancer/data",
         "--add-data", str(ROOT / "LICENSE") + os.pathsep + ".",
         str(entry),
     ]

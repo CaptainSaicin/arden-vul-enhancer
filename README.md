@@ -1,18 +1,27 @@
 # Arden Vul Enhancer
 
+**v1.1.1 compatibility fix:** For alternate-byte copies of the same supported
+layout (including some optimized or vendor-stamped PDFs), bookmark labels are
+now built from the source text captured in the *successful initial validation*.
+The program no longer re-extracts the same source lines a second time, which
+could yield the message "An original text line is missing, changed, or moved."
+Genuinely changed line positions and revised editions are still refused safely.
+See the macOS troubleshooting entry in the [user guide](docs/USER_GUIDE.md).
+
 A small desktop tool that adds reviewed navigation and GM color highlights to **your own original copy of The Halls of Arden Vul Complete**.
 
-Choose one of three results:
+Choose navigation, highlights, **and optionally a blue or black Maps of Arden Vul PDF**:
 
 | Choice | What the new PDF receives |
 | --- | --- |
 | Navigation only | Updated bookmarks and 44,338 clickable cross-references |
 | Highlights only | 19,890 reviewed color highlights, with an optional color-key page |
 | Both | The navigation updates and the highlights together |
+| Optional maps PDF | Append all 48 map-book pages at the end and add clickable rectangles for keyed dungeon areas |
 
 The app works locally. Your PDF is not uploaded. It saves a separate output file and leaves the original alone.
 
-![The Arden Vul Enhancer desktop app, showing the file chooser, optional updates, and four-color key.](docs/app-screenshot.png)
+![The Arden Vul Enhancer desktop app, with separate book and optional map PDF selectors, enhancement options, and a four-color key.](docs/app-screenshot.png)
 
 ## Get started
 
@@ -21,7 +30,7 @@ The app works locally. Your PDF is not uploaded. It saves a separate output file
 1. Open this repository's **Releases** section and download the ZIP for your operating system.
 2. Extract the **entire ZIP** before running it.
 3. Open **Arden-Vul-Enhancer.exe** on Windows, **Arden-Vul-Enhancer.app** on macOS, or **Arden-Vul-Enhancer** on Linux.
-4. Choose your original PDF, select the updates, and choose where to save the new copy.
+4. Choose your original Complete PDF. Optionally choose the blue or black **Maps of Arden Vul** PDF, select the updates, and choose where to save the new copy.
 5. Click the create button and wait for completion.
 
 The desktop downloads include Python and the required library. You do not have to install Python separately. Windows and Linux packages contain a supporting `_internal` folder: keep it with the executable.
@@ -38,6 +47,14 @@ Install [Python](https://www.python.org/downloads/) first; Python **3.12** is re
 
 The launcher creates a private `.venv` folder and installs the pinned dependency there on first use. That first setup needs an internet connection. PDF processing afterward is local and can work offline. See [the user guide](docs/USER_GUIDE.md) for platform-specific details and troubleshooting.
 
+## Optional clickable maps
+
+Choose the **original Complete PDF** and optionally choose **The Maps of Arden Vul** (blue) or **The Black Maps of Arden Vul** (black) using the second file chooser. The app does not include either commercial PDF. Without a maps selection, book-only behavior is unchanged.
+
+When maps are selected, the 48-page maps booklet is appended after the main book (and after the optional GM color key). Every appended page has **the same width as the main book** and preserves the original map's height-to-width ratio and source PDF artwork. The map pages get their own bookmark section. The 32 keyed maps covered by avlink's manually reviewed table receive fine amber rectangles; 2,847 numbered locations have verified destinations to their descriptions in the book. Each link uses a vertical-only destination to retain the reader's horizontal scroll and zoom where supported.
+
+The link-placement table is adapted with attribution from Owen Rodley's open-source **avlink**, whose MIT license is included. The map booklet's additional pages (including the Thicket and New Forest maps) are appended and bookmarked, but the avlink table does not include room-level coordinates for those supplemental maps. Areas without an established corresponding destination are left unlinked rather than pointing at an unrelated room.
+
 ## Which PDF does it support?
 
 This release supports the **complete, 1,122-page DriveThruRPG sourced PDF for this edition of the patch**. It checks the document's text and its placement before adding coordinates. Matching books with additional separate vendor watermark lines can be accepted when the original book text and positions are unchanged. Renaming a file is fine.
@@ -46,7 +63,7 @@ Scans, reflowed PDFs, differently paginated editions, and the individual-volume 
 
 ## Validation
 
-All three modes were tested against the supported complete book. Checks covered every original page and every generated navigation or highlight entry, and the original PDF remained unchanged. Eleven synthetic regression tests and a clean local Linux desktop build also passed. See [the validation record](docs/VALIDATION.md) for exact counts and platform testing status.
+The three original editing modes were tested against the supported complete book. Checks covered every original page and every generated navigation or highlight entry, and the original PDF remained unchanged. Twenty-two synthetic regression tests passed, including map-page sizing, clickable rectangles, and bookmark-preservation checks. A previous version also passed a local Linux desktop build. See [the validation record](docs/VALIDATION.md) for exact counts and platform testing status.
 
 ## Highlight colors
 
@@ -76,6 +93,12 @@ python -m arden_vul_enhancer "My original book.pdf" "My linked book.pdf" --mode 
 # Create highlights without adding a key page.
 python -m arden_vul_enhancer "My original book.pdf" "My highlighted book.pdf" --mode highlights --no-color-key
 
+# Add clickable blue or black maps to the regular full enhancement.
+python -m arden_vul_enhancer "My original book.pdf" "Book_with_maps.pdf" --mode both --maps "The_Maps_of_Arden_Vul.pdf"
+
+# Or add just the maps without changing the book's highlights/navigation.
+python -m arden_vul_enhancer "My original book.pdf" "Maps_only.pdf" --mode maps-only --maps "The_Black_Maps_of_Arden_Vul.pdf"
+
 # See all options.
 python -m arden_vul_enhancer --help
 ```
@@ -86,6 +109,7 @@ Use `py` instead of `python` on Windows if that is how your Python installation 
 
 - The desktop interface and a command-line interface.
 - A small compressed patch containing coordinates, colors, destinations, structural instructions, and compatibility fingerprints.
+- A separately licensed map-coordinate table from avlink (no map images or book text).
 - Source launchers and a GitHub Actions workflow for building desktop downloads.
 - [Instructions for users](docs/USER_GUIDE.md), [step-by-step GitHub instructions](docs/GITHUB_GUIDE.md), and [contributor notes](CONTRIBUTING.md).
 

@@ -24,7 +24,9 @@ import pymupdf as fitz
 
 from . import __version__
 from . import data as patch_resources
-from .compatibility import source_text, page_fingerprint, toc_fingerprint
+from .compatibility import (page_fingerprint, page_fingerprint_with_lines,
+                            source_text_from_lines, toc_fingerprint)
+from .maps import append_maps, append_map_bookmarks_preserving_original
 
 Progress = Callable[[float, str], None]
 MARKER = "ArdenVulEnhancer"
@@ -44,6 +46,7 @@ class EnhancementOptions:
     navigation: bool = True
     highlights: bool = True
     add_color_key: bool = True
+    maps_pdf: str | None = None
 
 
 def _notify(progress, fraction, message):
@@ -91,7 +94,17 @@ def _geometry_matches(actual, expected):
     return True
 
 
-def _open_source(input_path, patch, navigation, progress, cancel):
+def _bookmark_title_pages(patch) -> set[int]:
+    """Pages whose original text is used for generated outline titles."""
+    return {
+        part["page"]
+        for item in patch["navigation"]["bookmarks"]
+        for part in item["title"].get("parts", [])
+        if isinstance(part, dict) and "page" in part
+    }
+
+
+def _open_source(input_path, patch, navigation, progress, cancel, *, needs_titles=False):
     path = Path(input_path).expanduser().resolve()
     if not path.is_file():
         raise EnhancementError("Choose an existing PDF file.")
@@ -117,12 +130,30 @@ def _open_source(input_path, patch, navigation, progress, cancel):
             raise EnhancementError("The bookmarks in this file differ from the supported original. For navigation updates, select a fresh original Complete-edition PDF. A matching-page copy may still be usable with highlights only.")
         exact = _file_digest(path, cancel) == patch["source"]["sha256"]
         texts = {}
+        title_pages = _bookmark_title_pages(patch) if needs_titles else set()
         if exact:
+            # An exact byte match requires only the source-text hash for the
+            # pages that supply outline labels. Do this before modifying the
+            # document, and keep the verified strings in memory.
+            for p in sorted(title_pages):
+                _check_cancel(cancel)
+                expected = patch["source"]["pages"][p]
+                _actual, lines = page_fingerprint_with_lines(doc[p])
+                text = source_text_from_lines(lines)
+                if hashlib.sha256(text.encode("utf-8")).hexdigest() != expected["text_sha256"]:
+                    raise EnhancementError(f"PDF page {p + 1} text could not be verified for bookmark labels; no output was published.")
+                texts[p] = text
             _notify(progress, .25, "Original Complete edition verified.")
         else:
             for p, expected in enumerate(patch["source"]["pages"]):
                 _check_cancel(cancel)
-                actual = page_fingerprint(doc[p])
+                # For outline title pages, capture the original lines *with*
+                # the successful fingerprint, avoiding a second extraction
+                # that may vary on some optimized PDF/font combinations.
+                if p in title_pages:
+                    actual, lines = page_fingerprint_with_lines(doc[p])
+                else:
+                    actual = page_fingerprint(doc[p])
                 valid = _geometry_matches(actual, expected)
                 if "line_hashes" in expected:
                     required, present = collections.Counter(expected["line_hashes"]), collections.Counter(actual["line_hashes"])
@@ -131,6 +162,17 @@ def _open_source(input_path, patch, navigation, progress, cancel):
                     valid = valid and actual["text_sha256"] == expected["text_sha256"] and actual["glyph_sha256"] == expected["glyph_sha256"]
                 if not valid:
                     raise EnhancementError(f"PDF page {p + 1} does not match the supported edition's text and layout. Nothing was changed. Please use the original Complete edition; scanned, resized, cropped, or revised editions are not supported by this patch.")
+                if p in title_pages:
+                    # Restore the reference order when a vendor watermark
+                    # creates extra extracted lines. Reject any broken or
+                    # altered original line rather than shifting destinations.
+                    try:
+                        text = source_text_from_lines(lines, expected.get("line_hashes"))
+                    except ValueError as exc:
+                        raise EnhancementError(f"PDF page {p + 1} failed the verified bookmark-text check; no output was published.") from exc
+                    if hashlib.sha256(text.encode("utf-8")).hexdigest() != expected["text_sha256"]:
+                        raise EnhancementError(f"PDF page {p + 1} text order does not match the supported edition; no output was published.")
+                    texts[p] = text
                 _notify(progress, .025 + .225 * (p + 1) / len(doc), f"Checking compatibility: page {p + 1:,} of {len(doc):,}")
         # Prevent accidentally doubling the earlier conversation's markup or
         # this tool's highlights, even if a user removed its key-page/marker.
@@ -148,14 +190,15 @@ def _open_source(input_path, patch, navigation, progress, cancel):
 def inspect_pdf(input_path, progress: Progress | None = None, cancel: threading.Event | None = None):
     """Read-only compatibility check for all three processing modes."""
     patch = load_patch()
-    path, doc, toc, _, exact = _open_source(input_path, patch, True, progress, cancel)
+    path, doc, toc, _, exact = _open_source(input_path, patch, True, progress, cancel,
+                                             needs_titles=True)
     try:
         return {"compatible": True, "input": str(path), "pages": len(doc), "original_bookmarks": len(toc), "exact_source_match": exact}
     finally:
         doc.close()
 
 
-def _bookmark_title(recipe, original_toc, doc, patch, cache, exact):
+def _bookmark_title(recipe, original_toc, cache):
     if "original_toc" in recipe:
         return " ".join(original_toc[recipe["original_toc"]][1].split())
     pieces = []
@@ -164,18 +207,10 @@ def _bookmark_title(recipe, original_toc, doc, patch, cache, exact):
             pieces.append(part)
             continue
         p = part["page"]
+        # This is source text captured and validated once, *before* edits.
+        # Do not attempt to re-extract it later from the working PDF.
         if p not in cache:
-            expected = patch["source"]["pages"][p]
-            if exact:
-                # The file hash establishes the original geometry. Bookmark
-                # offsets depend on text and order, not glyph coordinates,
-                # which can round differently across extraction environments.
-                text = source_text(doc[p])
-                if hashlib.sha256(text.encode("utf-8")).hexdigest() != expected["text_sha256"]:
-                    raise EnhancementError(f"PDF page {p + 1} text could not be verified for bookmark labels; no output was published.")
-                cache[p] = text
-            else:
-                cache[p] = source_text(doc[p], expected.get("line_hashes"))
+            raise EnhancementError(f"Verified bookmark text for PDF page {p + 1} is unavailable; no output was published.")
         text = cache[p][part["start"]:part["end"]]
         if part.get("dehyphenate"):
             text = re.sub(r"(?<=[A-Za-z])-[ \t]*\n[ \t]*(?=[a-z])", "", text)
@@ -194,14 +229,14 @@ def _bookmark_title(recipe, original_toc, doc, patch, cache, exact):
     return title
 
 
-def _toc_from_patch(doc, patch, original_toc, texts, exact):
+def _toc_from_patch(patch, original_toc, texts):
     toc = []
     for item in patch["navigation"]["bookmarks"]:
         dest = {"kind": fitz.LINK_GOTO, "page": item["page"], "to": fitz.Point(item.get("to", [72, 36])), "zoom": item.get("zoom", 0)}
         for key in ("bold", "italic", "color", "collapse"):
             if key in item:
                 dest[key] = item[key]
-        toc.append([item["level"], _bookmark_title(item["title"], original_toc, doc, patch, texts, exact), item["page"] + 1, dest])
+        toc.append([item["level"], _bookmark_title(item["title"], original_toc, texts), item["page"] + 1, dest])
     return toc
 
 
@@ -329,10 +364,14 @@ def enhance_pdf(input_path, output_path, options: EnhancementOptions | None = No
     """Write a new enhanced PDF and return a compact, text-free report."""
     started = time.monotonic()
     options = options or EnhancementOptions()
-    if not options.navigation and not options.highlights:
-        raise EnhancementError("Choose navigation updates, highlights, or both.")
+    if not (options.navigation or options.highlights or options.maps_pdf):
+        raise EnhancementError("Choose navigation, highlights, or a maps PDF.")
     source_path = Path(input_path).expanduser().resolve()
     output = Path(output_path).expanduser().resolve()
+    if options.maps_pdf:
+        map_source = Path(options.maps_pdf).expanduser().resolve()
+        if map_source in (source_path, output):
+            raise EnhancementError("Choose a separate maps PDF, different from the book and output.")
     if output == source_path:
         raise EnhancementError("Choose a different output filename. The original PDF must remain untouched.")
     if output.suffix.lower() != ".pdf":
@@ -343,11 +382,12 @@ def enhance_pdf(input_path, output_path, options: EnhancementOptions | None = No
     doc = None
     temp = None
     try:
-        _, doc, original_toc, texts, exact = _open_source(source_path, patch, options.navigation, progress, cancel)
+        _, doc, original_toc, texts, exact = _open_source(source_path, patch, options.navigation, progress, cancel,
+                                                               needs_titles=options.navigation or bool(options.maps_pdf))
         input_page_count = len(doc)
         original_link_count = sum(len(page.get_links()) for page in doc)
         counts = collections.Counter()
-        toc = _toc_from_patch(doc, patch, original_toc, texts, exact) if options.navigation else original_toc
+        toc = _toc_from_patch(patch, original_toc, texts) if options.navigation else original_toc
         links_added = 0
         for p in range(input_page_count):
             _check_cancel(cancel)
@@ -374,27 +414,54 @@ def enhance_pdf(input_path, output_path, options: EnhancementOptions | None = No
         if options.highlights and options.add_color_key:
             key_page = _add_color_key(doc, counts, patch["highlights"]["style"])
             labels = labels + [{"startpage": key_page, "prefix": "GM Key", "style": "", "firstpagenum": 1}]
+        map_start = None
+        map_pages = 0
+        map_links = 0
+        map_linked_pages = 0
+        map_bookmarks = []
+        if options.maps_pdf:
+            _check_cancel(cancel)
+            # Even for maps-only, use the reviewed bookmarks as precise vertical
+            # targets without replacing the original PDF's own bookmarks.
+            target_toc = toc if options.navigation else _toc_from_patch(patch, original_toc, texts)
+            try:
+                map_start, map_bookmarks, map_links, map_linked_pages = append_maps(
+                    doc, options.maps_pdf, target_toc,
+                    check_cancel=lambda: _check_cancel(cancel),
+                    notify=lambda index, total: _notify(progress, .77 + .07 * index / total,
+                                                         f"Appending and linking maps: {index} of {total}"),
+                )
+            except (OSError, ValueError, RuntimeError, fitz.FileDataError) as exc:
+                raise EnhancementError(f"The maps PDF could not be used: {exc}") from exc
+            map_pages = len(doc) - map_start
+            labels = labels + [{"startpage": map_start, "prefix": "Map ", "style": "D", "firstpagenum": 1}]
         if options.navigation:
             if key_page is not None:
                 toc = [[1, "GM color key", key_page + 1]] + toc
+            if map_start is not None:
+                toc.append([1, "Maps", map_start + 1])
+                toc.extend([[level + 1, title, pdf_page] for level, title, pdf_page in map_bookmarks])
             doc.set_toc(toc, collapse=1)
             doc.set_page_labels(labels)
-        elif key_page is not None:
-            _prepend_key_bookmark(doc, key_page)
+        elif key_page is not None or map_start is not None:
+            if key_page is not None:
+                _prepend_key_bookmark(doc, key_page)
+            if map_start is not None:
+                append_map_bookmarks_preserving_original(doc, map_start, map_bookmarks)
             doc.set_page_labels(labels)
-        stamp = {"version": __version__, "patch": patch.get("patch_id", "reviewed-v4"), "navigation": options.navigation, "highlights": options.highlights}
+        stamp = {"version": __version__, "patch": patch.get("patch_id", "reviewed-v4"), "navigation": options.navigation, "highlights": options.highlights, "maps": bool(options.maps_pdf)}
         doc.xref_set_key(doc.pdf_catalog(), MARKER, fitz.get_pdf_str(json.dumps(stamp, separators=(",", ":"))))
         output.parent.mkdir(parents=True, exist_ok=True)
         descriptor, temp = tempfile.mkstemp(prefix=".arden-vul-", suffix=".pdf", dir=output.parent)
         os.close(descriptor)
-        _notify(progress, .79, "Saving the enhanced copy. This step may take a moment...")
+        _notify(progress, .85, "Saving the enhanced copy. This step may take a moment...")
         doc.save(temp, garbage=2, deflate=True, use_objstms=1)
         doc.close()
         doc = None
         _check_cancel(cancel)
-        _notify(progress, .87, "Verifying the saved PDF...")
+        _notify(progress, .91, "Verifying the saved PDF...")
         with fitz.open(temp) as saved:
-            if len(saved) != input_page_count + (key_page is not None):
+            if len(saved) != input_page_count + (key_page is not None) + map_pages:
                 raise EnhancementError("The saved page count was unexpected; no output was published.")
             actual_links, actual_highlights = 0, 0
             for p in range(input_page_count):
@@ -407,9 +474,15 @@ def enhance_pdf(input_path, output_path, options: EnhancementOptions | None = No
                         if any(value for name, value in annot.info.items() if name != "id") or annot.popup_xref:
                             raise EnhancementError("A highlight unexpectedly contained a comment; no output was published.")
                 if p % 40 == 0:
-                    _notify(progress, .87 + .10 * (p + 1) / input_page_count, f"Verifying: page {p + 1:,} of {input_page_count:,}")
+                    _notify(progress, .91 + .07 * (p + 1) / input_page_count, f"Verifying: page {p + 1:,} of {input_page_count:,}")
             if actual_links != original_link_count + links_added or actual_highlights != sum(counts.values()):
                 raise EnhancementError("The saved update counts did not match; no output was published.")
+            if map_start is not None:
+                verified_map_links = sum(len(saved[i].get_links()) for i in range(map_start, len(saved)))
+                if verified_map_links != map_links:
+                    raise EnhancementError("Some map link annotations were not saved correctly; no output was published.")
+                if any(abs(saved[i].rect.width - saved[0].rect.width) > .01 for i in range(map_start, len(saved))):
+                    raise EnhancementError("The appended map widths are incorrect; no output was published.")
             bookmarks_total, pages_total = len(saved.get_toc()), len(saved)
         _check_cancel(cancel)
         _publish_new(temp, output)
@@ -418,6 +491,8 @@ def enhance_pdf(input_path, output_path, options: EnhancementOptions | None = No
                 "highlights": options.highlights, "links_added": links_added,
                 "bookmarks_total": bookmarks_total, "highlights_added": sum(counts.values()),
                 "highlight_counts": dict(counts), "color_key_page": key_page + 1 if key_page is not None else None,
+                "maps_pages": map_pages, "maps_first_page": map_start + 1 if map_start is not None else None,
+                "map_links_added": map_links, "linked_map_pages": map_linked_pages,
                 "original_preserved": True, "exact_source_match": exact, "warnings": [],
                 "seconds": round(time.monotonic() - started, 2)}
     except (EnhancementError, CancelledError):
