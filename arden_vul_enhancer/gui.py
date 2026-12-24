@@ -75,6 +75,7 @@ class EnhancerApp:
         self.navigation_var = tk.BooleanVar(value=True)
         self.highlights_var = tk.BooleanVar(value=True)
         self.key_var = tk.BooleanVar(value=True)
+        self.pastel_var = tk.BooleanVar(value=False)
         self.status_var = tk.StringVar(value="Choose your original complete-volume PDF to begin.")
         self.progress_var = tk.DoubleVar(value=0)
         self._configure_styles()
@@ -181,6 +182,8 @@ class EnhancerApp:
                   wraplength=370).grid(row=2, column=1, sticky="nw", padx=(24, 0), pady=(4, 8))
         self.key_check = ttk.Checkbutton(choices, text="Include a color-key page at the end", variable=self.key_var)
         self.key_check.grid(row=3, column=1, sticky="w", padx=(24, 0), pady=(0, 10))
+        self.pastel_check = ttk.Checkbutton(choices, text="Use pastel highlight colors", variable=self.pastel_var)
+        self.pastel_check.grid(row=4, column=1, sticky="w", padx=(24, 0), pady=(0, 10))
 
         legend = ttk.Frame(outer)
         legend.grid(row=5, column=0, sticky="ew", pady=(3, 17))
@@ -244,6 +247,7 @@ class EnhancerApp:
 
     def _refresh_options(self) -> None:
         self.key_check.configure(state="normal" if self.highlights_var.get() and not self.busy else "disabled")
+        self.pastel_check.configure(state="normal" if self.highlights_var.get() and not self.busy else "disabled")
         if not self.output_custom and not self.busy:
             self._suggest_output()
         self._refresh_buttons()
@@ -284,6 +288,7 @@ class EnhancerApp:
         self.cancel_button.configure(state="normal" if busy else "disabled")
         self.open_button.configure(state="normal" if self.last_output and not busy else "disabled")
         self.key_check.configure(state="normal" if self.highlights_var.get() and not busy else "disabled")
+        self.pastel_check.configure(state="normal" if self.highlights_var.get() and not busy else "disabled")
         self._refresh_buttons()
 
     def _show_result(self, text: str) -> None:
@@ -322,7 +327,8 @@ class EnhancerApp:
                 raise ValueError("Select bookmarks, highlights, or a maps PDF.")
             options = EnhancementOptions(navigation=self.navigation_var.get(), highlights=self.highlights_var.get(),
                                          add_color_key=self.highlights_var.get() and self.key_var.get(),
-                                         maps_pdf=maps_input or None)
+                                         maps_pdf=maps_input or None,
+                                         pastel=self.pastel_var.get())
         except (OSError, ValueError) as error:
             messagebox.showerror("Check your files", str(error), parent=self.root)
             return
