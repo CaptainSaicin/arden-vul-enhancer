@@ -41,12 +41,22 @@ class CancelledError(EnhancementError):
     """Work was cancelled before publishing a completed output."""
 
 
+# Paler alternative to the patch colors, for more legible dark text.
+PASTEL_HIGHLIGHT_STYLE = {
+    "red": {"rgb": [1.0, 0.58, 0.62], "opacity": 0.32},
+    "blue": {"rgb": [0.55, 0.72, 1.0], "opacity": 0.32},
+    "yellow": {"rgb": [1.0, 0.92, 0.55], "opacity": 0.38},
+    "green": {"rgb": [0.58, 0.88, 0.65], "opacity": 0.32},
+}
+
+
 @dataclass(frozen=True)
 class EnhancementOptions:
     navigation: bool = True
     highlights: bool = True
     add_color_key: bool = True
     maps_pdf: str | None = None
+    pastel: bool = False
 
 
 def _notify(progress, fraction, message):
@@ -385,6 +395,7 @@ def enhance_pdf(input_path, output_path, options: EnhancementOptions | None = No
         _, doc, original_toc, texts, exact = _open_source(source_path, patch, options.navigation, progress, cancel,
                                                                needs_titles=options.navigation or bool(options.maps_pdf))
         input_page_count = len(doc)
+        highlight_style = PASTEL_HIGHLIGHT_STYLE if options.pastel else patch["highlights"]["style"]
         original_link_count = sum(len(page.get_links()) for page in doc)
         counts = collections.Counter()
         toc = _toc_from_patch(patch, original_toc, texts) if options.navigation else original_toc
@@ -404,7 +415,7 @@ def enhance_pdf(input_path, output_path, options: EnhancementOptions | None = No
                     links_added += 1
             if options.highlights:
                 items = patch["highlights"]["pages"].get(str(p), [])
-                _add_highlights(doc, page, items, patch["highlights"]["style"])
+                _add_highlights(doc, page, items, highlight_style)
                 counts.update(item["category"] for item in items)
             if p % 8 == 0 or p + 1 == input_page_count:
                 _notify(progress, .25 + .52 * (p + 1) / input_page_count, f"Applying updates: page {p + 1:,} of {input_page_count:,}")
@@ -412,7 +423,7 @@ def enhance_pdf(input_path, output_path, options: EnhancementOptions | None = No
         key_page = None
         labels = patch["navigation"].get("page_labels", []) if options.navigation else doc.get_page_labels()
         if options.highlights and options.add_color_key:
-            key_page = _add_color_key(doc, counts, patch["highlights"]["style"])
+            key_page = _add_color_key(doc, counts, highlight_style)
             labels = labels + [{"startpage": key_page, "prefix": "GM Key", "style": "", "firstpagenum": 1}]
         map_start = None
         map_pages = 0
