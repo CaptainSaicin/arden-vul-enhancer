@@ -74,6 +74,8 @@ The three original editing modes were tested against the supported complete book
 | Yellow | Important GM information, treasure, discoverable items, keys, maps, documents, clues, and operating instructions |
 | Green | Player-shareable descriptions, inscriptions, dialogue, and rumors when available to the characters |
 
+For paler colors, tick **Use pastel highlight colors** in the app or pass `--pastel` on the command line. The meanings are the same, and the standard colors remain the default.
+
 Highlights have **no comment text or attached pop-up notes**. When selected, the color key is appended after the original book, so original page positions stay the same.
 
 ## Command-line use

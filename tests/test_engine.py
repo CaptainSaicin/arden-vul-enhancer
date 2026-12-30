@@ -235,6 +235,18 @@ class EngineTests(unittest.TestCase):
             return row[:3] + [{k:v for k,v in row[3].items() if k != "xref"}]
         self.assertEqual(list(map(semantic, before)), list(map(semantic, after)))
 
+    def test_pastel_option_changes_only_highlight_colors(self):
+        for pastel in (False, True):
+            out = self.root / f"pastel-{pastel}.pdf"
+            engine.enhance_pdf(self.source, out, engine.EnhancementOptions(False, True, False, pastel=pastel))
+            styles = engine.PASTEL_HIGHLIGHT_STYLE if pastel else self.patch["highlights"]["style"]
+            with fitz.open(out) as doc:
+                for page, category in ((0, "yellow"), (1, "green")):
+                    annot = next(doc[page].annots())
+                    for actual, expected in zip(annot.colors["stroke"], styles[category]["rgb"]):
+                        self.assertAlmostEqual(actual, expected, places=3)
+                    self.assertAlmostEqual(annot.opacity, styles[category]["opacity"], places=3)
+
     def test_publication_fallback_for_filesystems_without_hardlinks(self):
         temp, dest = self.root / "temp-fallback.pdf", self.root / "saved-fallback.pdf"
         temp.write_bytes(b"complete content")

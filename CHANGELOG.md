@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- Optional pastel highlight colors (app checkbox or `--pastel`). The standard
+  colors remain the default.
+
 ## 1.1.1 (2026-11-03)
 
 - Fixed the potential ``An original text line is missing, changed, or moved``

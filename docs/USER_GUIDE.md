@@ -16,7 +16,7 @@ The desktop app processes the file on your own computer. It does not send the PD
 3. **Choose the original PDF.** Use the file chooser rather than typing a path.
 4. **Choose your optional maps PDF.** Use the second file chooser for the blue or black maps edition, or leave it empty.
 5. **Choose your updates.** Select navigation, highlights, both, or neither if you selected a maps PDF.
-6. **Choose the color key.** If highlights are selected, you can include a one-page explanation of the colors after the original book. Turning it off keeps the original page count.
+6. **Choose the color key.** If highlights are selected, you can include a one-page explanation of the colors after the original book. Turning it off keeps the original page count. You can also tick **Use pastel highlight colors** for paler highlights; the standard colors are the default.
 7. **Choose an output filename.** Use a different filename from the original. The app suggests an appropriate suffix.
 8. **Create the enhanced copy.** The progress display shows compatibility checks and processing. You can cancel. The final copy is made available only after processing succeeds.
 9. **Open the result.** The completion message identifies the saved file. Use the button to open its folder, then open the PDF in your preferred reader.
